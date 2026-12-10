@@ -58,10 +58,11 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 - Only practical backstop is the Gemini free-tier per-minute cap, whose 429s surface to the user as generic 502s.
 - For a single-user app this is a narrow risk. Decision required: add throttle or accept.
 
-### #7 Dependency — one finding
+### #7 Dependency — findings (RESOLVED 2026-12-10)
 
-- **`ws@8.22.0` — HIGH** ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr), memory-exhaustion DoS, affects 8.0.0–8.22.2). Transitive via `@google/genai@1.52.0`; only used by Live API websocket, which this app's `generateContent` path does **not** use → effectively unexploitable here. `npm audit fix` patches it.
-- **`package-lock.json` exists locally but is untracked** → Vercel builds resolve dependencies fresh each deploy. Probably non-vulnerable today, but nondeterministic across future deploys.
+- ✅ **`ws@8.22.0` — HIGH** ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr), memory-exhaustion DoS, affects 8.0.0–8.22.2). Transitive via `@google/genai@1.52.0`; only used by Live API websocket, which this app's `generateContent` path does **not** use → effectively unexploitable here. **PATCHED 2026-12-10** (`f3c2cde`): `npm audit fix` bumped `ws` → 8.23.2, outside the affected range; `npm audit` reports 0 vulnerabilities; module import smoke-tested after the change.
+- ✅ **`package-lock.json` committed** (2026-12-10, `0bbd0f2`) → Vercel builds now resolve dependencies reproducibly (push-to-deploy confirmed same day).
+- Note: `npm install` blocks install scripts for `@google/genai` and `protobufjs` (allowScripts policy) — informational, unrelated to this fix.
 
 ### ⚠️ Deployment drift (found 2026-12-10 — RESOLVED same day)
 
@@ -89,6 +90,7 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 | 4 | No throttle behind auth wall | Low | ✅ **IMPLEMENTED 2026-12-10** (owner chose): per-IP in-memory rate limit in `api/paraphrase.js` (10/min + 40/hour, commit `d87c139`). |
 | 5 | Manual AI Studio key, server-only, unshared | Low | Nothing required; regenerate if it ever leaks. (Related: unused automation bypass removed by owner 2026-12-10.) |
 | 6 | 2FA unknown | ? | **Still open** — owner: check Vercel account settings. |
+| 7 | `ws@8.22.0` HIGH advisory (unreachable) | High advisory / Low impact | ✅ **PATCHED 2026-12-10**: `npm audit fix` → `ws@8.23.2`, 0 vulnerabilities (`f3c2cde`, deployed). |
 
 ---
 

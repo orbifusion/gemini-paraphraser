@@ -1,6 +1,9 @@
-/* dotenv is needed for localhost testing during development */
-/* import dotenv from "dotenv";
-dotenv.config({ path: ".env.local" }); */
+/* dotenv is needed for localhost testing. Vercel production was tested working fine
+without loading it because we added the environment variable in Vercel later;
+on Vercel the missing .env.local makes dotenv.config() a no-op. */
+
+import dotenv from "dotenv";
+dotenv.config({ path: ".env.local" });
 
 import { GoogleGenAI } from "@google/genai";
 

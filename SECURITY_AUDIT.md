@@ -1,0 +1,108 @@
+# Security Audit — gemini-paraphraser
+
+Production app: https://gemini-paraphraser.vercel.app/ (Vercel, team `rinson-studio`, solo member `orbifusion`).
+Audit started 2026-12-10. Scope: live application + codebase. Read-only; nothing implemented without an explicit decision.
+
+Rules of engagement: two-track testing (unauthenticated first, then authenticated Vercel session), minimal Gemini quota use (~10 test calls total). All app/Vercel settings changes deferred to owner decisions.
+
+---
+
+## Audit plan
+
+**P0 — Critical**
+1. Deployment protection enforcement (prod domain, `/api`, preview/deployment URLs, bypass mechanisms)
+2. Secret exposure (repo, git history, client bundle, responses, .gitignore)
+3. Abuse / quota exhaustion (rate limiting, request size, concurrency, error surfacing)
+4. Gemini key governance (key restrictions, shareability, rotation, usage elsewhere)
+
+**P1 — High**
+5. HTTP response headers (CSP, HSTS, XCTO, Referrer-Policy, frame-ancestors)
+6. Input validation & function robustness (fuzzing, error leakage)
+7. Dependency & build security (npm audit, lockfile, reproducible deploy)
+8. TLS & platform config (HTTPS enforcement, TLS versions, region, function caps)
+
+**P2 — Medium**
+9. Client-side safety (XSS, third-party JS)
+10. Vercel account security (2FA, team access, git integration)
+11. Secrets in local environment
+
+**P3 — Low / informational**
+12. Data flow (text sent to Google free tier; Vercel logs may contain paraphrased content)
+13. Prompt injection robustness (system prompt baseline exists; output only shown to submitter)
+
+---
+
+## Findings (P0 + P1 complete; P2 partially, P3 informational)
+
+### Clean / passing
+
+| Check | Result |
+|---|---|
+| #1 Deployment protection | ✅ CONFIRMED. Auth wall (302 SSO / 401 JSON) on: production domain all methods, `GET`/`POST /api/paraphrase`, and all 3 60-day-old deployment-specific URLs. No bypass secret needed for `vercel curl` (uses logged-in session) → consistent with no bypass-only config. `Set-Cookie` on SSO challenge correctly `Secure; HttpOnly; SameSite=Lax`. |
+| #2 Secret exposure | ✅ CLEAN. Tracked files = `.gitignore`, `api/paraphrase.js`, `index.html`, `package.json` only. No `AIza…` material in any commit, no env/`vercel.json` ever committed. `.env.local` exists on disk, properly gitignored. Key used only server-side; client page has no key. |
+| #4 Key governance | ✅ Per owner: no Shareable Links/bypass enabled; `GEMINI_API_KEY` is a manually pasted AI Studio key, not used in any other project; team has a single member. |
+| #5 Headers (partial) | ✅ HSTS present (`max-age=63072000; includeSubDomains; preload`), HTTPS enforced (`308` from http://), TLS 1.0 rejected, TLS 1.3 accepted. |
+| #5 headers (gaps) | ❌ NO `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors` on app responses. No `vercel.json` exists, so no custom headers configured. |
+| #5 CORS (correct as-is) | API function sends no `Access-Control-Allow-Origin` → cross-origin JS cannot read responses. Frontend same-origin; JSON content-type forces preflight → CSRF-resistant. Do not break this. |
+| #6 Input robustness | ✅ All clean: malformed JSON → 400; empty body → 400 friendly; wrong content-type (text/plain) → 400; `text` as array → 400; whitespace-only → 400; invalid mode → 400 with zero Gemini calls burned; 100k chars → 413; 19,800 chars → accepted, ~1.2s; 20k-char limit works end-to-end. No stack traces or upstream error details in any response. OPTIONS → clean 405 + `Allow: POST`. |
+| #6 Error hygiene | ✅ Error messages generic; Gemini 429s would surface as plain 502s. |
+| #7 Model id | ✅ `gemini-3.8-flash` answers every call — valid live. |
+| #8 TLS & platform | ✅ Region `sin1` (Singapore). No `vercel.json` → function defaults (Vercel plan). Worst measured request 1.2s — far from any timeout. |
+| #9 Client-side | ✅ Result rendered via `textContent` (XSS-safe). No `innerHTML`, no third-party scripts/fonts, single inline script. No CSP means one future vulnerable additon executes freely — see decision #1. |
+| #3 Abuse — context | Auth wall is the de facto rate limiter and it held on every unauthenticated probe. Residual risk: a leaked authenticated session, another team member, or protection later disabled. |
+
+### #3 Abuse characterization — findings
+
+- Endpoint is **completely unthrottled once authenticated**: 6 successful POSTs back-to-back (~0.7–1.1s each), zero throttling, zero errors.
+- Every request may legally consume up to ~8,192 output tokens (`maxOutputTokens: 8192`); 20,000-char inputs pass through unimpeded.
+- Only practical backstop is the Gemini free-tier per-minute cap, whose 429s surface to the user as generic 502s.
+- For a single-user app this is a narrow risk. Decision required: add throttle or accept.
+
+### #7 Dependency — one finding
+
+- **`ws@8.22.0` — HIGH** ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr), memory-exhaustion DoS, affects 8.0.0–8.22.2). Transitive via `@google/genai@1.52.0`; only used by Live API websocket, which this app's `generateContent` path does **not** use → effectively unexploitable here. `npm audit fix` patches it.
+- **`package-lock.json` exists locally but is untracked** → Vercel builds resolve dependencies fresh each deploy. Probably non-vulnerable today, but nondeterministic across future deploys.
+
+### ⚠️ Deployment drift (found 2026-12-10)
+
+**The git repo is NOT the source of truth for production.**
+- Newest production deployment (`gemini-paraphraser-4ls3inayj-rinson-studio.vercel.app`, created 2026-10-11) was built from the **working tree** (CLI `vercel deploy`), not commit `a2f096f`.
+- Evidence: live body contains favicon link + `padding: 14px 5%` (working-tree only; HEAD/commit has neither); same ETag `5cb12113271c8181d85be4a6fca70267` on prod domain and that deployment.
+- Uncommitted diff vs HEAD is cosmetic (favicon, styles, dotenv block) — behaviorally identical, audit of working tree stands.
+- Risk: any future git-based rebuild (push, dashboard redeploy) silently flips production to a different version than the one audited. Combined with untracked lockfile, production is not reproducible from the repo.
+
+### Dashboard-only items still open
+
+1. **2FA/passkey on the Vercel account** — if not enabled, this is the single most valuable remaining action. (Owner to check.)
+2. Confirm Shareable Links / Protection Bypass toggles in Project Settings → Deployment Protection (owner says both off; was not verified via screenshot).
+
+---
+
+## Decision list (approved actions TBD — nothing implemented)
+
+| # | Finding | Severity | Proposed action |
+|---|---|---|---|
+| 1 | No CSP / XCTO / Referrer-Policy / frame-ancestors | Medium | Add response headers via `vercel.json` (few lines, zero code change; must not add `Access-Control-Allow-Origin` to `/api`) |
+| 2 + 3 | Untracked lockfile + working-tree drift | Medium | Commit lockfile (regenerate first to pick up patched `ws`) and commit working tree; optionally redeploy from git so repo = production |
+| 4 | No throttle behind auth wall | Low | Optional small per-IP/per-session rate limit in `api/paraphrase.js` — or accept as-is (solo user) |
+| 5 | Manual AI Studio key, server-only, unshared | Low | Nothing required; regenerate only if it ever leaks |
+| 6 | 2FA unknown | ? | Owner: check Vercel account settings |
+
+---
+
+## How to continue next session
+
+- Residual audit work: P2 #9 mostly done; P2 #10 partially (2FA + git integration owner-side); P3 #11–13 informational / optional prompt-injection live tests.
+- Test tooling (Windows + Git Bash quirks):
+  - `export MSYS_NO_PATHCONV=1` before any `vercel curl` or paths get mangled to `C:/Program Files/Git/...`.
+  - `vercel curl <path> --deployment <url> --yes` forwards unknown args straight to `curl`; CLI v68.9.0.
+  - Write request bodies with `node` to `process.env.TEMP` and reference via `$(cygpath -m "$TEMP")` — `/tmp` differs between node and bash.
+  - `vercel curl` prints response to stdout (its own `-o` handling is unreliable).
+  - Body files referenced: `$TEMP/body_small.json`, `body_badmode.json`, `body_large.json` (regenerate if temp cleaned).
+- ~10 Gemini free-tier calls used for testing; keep burst tests small.
+- Owner dashboard checklist was answered verbally on 2026-12-10: no shareable links; manual AI Studio key, unshared; solo team.
+
+## Test log summary (2026-12-10)
+
+- Unauth: `/` → 302 SSO; `POST /api/paraphrase` → 401 JSON; `GET /api/paraphrase` → 302; `OPTIONS` → 302; 3 old deploy URLs → 302 SSO each.
+- Auth (vercel curl): `/` → 200 headers captured; `GET /api/paraphrase` → 405; valid POST ×7 → 200 (927ms–1.2s); bad mode → 400; 19.8k chars → 200 in 1.16s; 100k chars → 413; malformed JSON → 400; empty body → 400; array → 400; whitespace → 400; text/plain content-type → 400; OPTIONS → 405.

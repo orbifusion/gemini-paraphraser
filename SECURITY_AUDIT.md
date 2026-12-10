@@ -42,14 +42,14 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 | #2 Secret exposure | ✅ CLEAN. Tracked files = `.gitignore`, `api/paraphrase.js`, `index.html`, `package.json` only. No `AIza…` material in any commit, no env/`vercel.json` ever committed. `.env.local` exists on disk, properly gitignored. Key used only server-side; client page has no key. |
 | #4 Key governance | ✅ Owner dashboard check confirmed 2026-12-10: no active Shareable Links created. `GEMINI_API_KEY` is a manually pasted AI Studio key, not used in any other project; team has a single member. Residual item (automation bypass — see #1) found during follow-up and removed by owner same day. |
 | #5 Headers (partial) | ✅ HSTS present (`max-age=63072000; includeSubDomains; preload`), HTTPS enforced (`308` from http://), TLS 1.0 rejected, TLS 1.3 accepted. |
-| #5 headers (gaps) | ❌→✅ RESOLVED 2026-12-10. Gap found: NO `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, or `X-Frame-Options`/`frame-ancestors` on app responses. Fixed by adding `vercel.json` (headers only, applied to `/(.*)`: CSP `script-src 'self' 'unsafe-inline'` for the existing inline script, `style-src 'self' 'unsafe-inline'`, `connect-src 'self'`, `frame-ancestors 'none'`, `base-uri`/`form-action 'self'`; plus XCTO `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`). No `Access-Control-Allow-Origin` added, per the CORS guardrail below. Live only after next `vercel deploy` — see ⚠️ note in Decision list. |
+| #5 headers (gaps) | ❌→✅ RESOLVED 2026-12-10. Gap found: NO `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, or `X-Frame-Options`/`frame-ancestors` on app responses. Fixed by adding `vercel.json` (headers only, applied to `/(.*)`: CSP `script-src 'self' 'unsafe-inline'` for the existing inline script, `style-src 'self' 'unsafe-inline'`, `connect-src 'self'`, `frame-ancestors 'none'`, `base-uri`/`form-action 'self'`; plus XCTO `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`). No `Access-Control-Allow-Origin` added, per the CORS guardrail below. Live (deployed `c75add1`, Ready, 2026-12-10). |
 | #5 CORS (correct as-is) | API function sends no `Access-Control-Allow-Origin` → cross-origin JS cannot read responses. Frontend same-origin; JSON content-type forces preflight → CSRF-resistant. Do not break this. |
 | #6 Input robustness | ✅ All clean: malformed JSON → 400; empty body → 400 friendly; wrong content-type (text/plain) → 400; `text` as array → 400; whitespace-only → 400; invalid mode → 400 with zero Gemini calls burned; 100k chars → 413; 19,800 chars → accepted, ~1.2s; 20k-char limit works end-to-end. No stack traces or upstream error details in any response. OPTIONS → clean 405 + `Allow: POST`. |
 | #6 Error hygiene | ✅ Error messages generic; Gemini 429s would surface as plain 502s. |
 | #7 Model id | ✅ `gemini-3.8-flash` answers every call — valid live. |
 | #8 TLS & platform | ✅ Region `sin1` (Singapore). No `vercel.json` → function defaults (Vercel plan). Worst measured request 1.2s — far from any timeout. |
 | #9 Client-side | ✅ Result rendered via `textContent` (XSS-safe). No `innerHTML`, no third-party scripts/fonts, single inline script. No CSP means one future vulnerable additon executes freely — see decision #1. |
-| #3 Abuse — context | Auth wall is the de facto rate limiter and it held on every unauthenticated probe. Residual risk: a leaked authenticated session, another team member, or protection later disabled. **Mitigated 2026-12-10:** in-memory per-IP fixed-window throttle (10/min + 40/hour, 429 + `Retry-After`, checked before the Gemini call) added to `api/paraphrase.js` (commit `d87c139`); approximate on serverless by design (per-isolate, cold-start reset). Live only after next `vercel deploy`. |
+| #3 Abuse — context | Auth wall is the de facto rate limiter and it held on every unauthenticated probe. Residual risk: a leaked authenticated session, another team member, or protection later disabled. **Mitigated 2026-12-10:** in-memory per-IP fixed-window throttle (10/min + 40/hour, 429 + `Retry-After`, checked before the Gemini call) added to `api/paraphrase.js` (commit `d87c139`); approximate on serverless by design (per-isolate, cold-start reset). Live (deployed with `d87c139`, Ready, 2026-12-10). |
 
 ### #3 Abuse characterization — findings
 
@@ -63,9 +63,9 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 - **`ws@8.22.0` — HIGH** ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr), memory-exhaustion DoS, affects 8.0.0–8.22.2). Transitive via `@google/genai@1.52.0`; only used by Live API websocket, which this app's `generateContent` path does **not** use → effectively unexploitable here. `npm audit fix` patches it.
 - **`package-lock.json` exists locally but is untracked** → Vercel builds resolve dependencies fresh each deploy. Probably non-vulnerable today, but nondeterministic across future deploys.
 
-### ⚠️ Deployment drift (found 2026-12-10)
+### ⚠️ Deployment drift (found 2026-12-10 — RESOLVED same day)
 
-**The git repo is NOT the source of truth for production.**
+**The git repo was NOT the source of truth for production.** — RESOLVED 2026-12-10: working tree committed and pushed; dashboard confirms one Ready production deployment per commit since; repo = production.
 - Newest production deployment (`gemini-paraphraser-4ls3inayj-rinson-studio.vercel.app`, created 2026-10-11) was built from the **working tree** (CLI `vercel deploy`), not commit `a2f096f`.
 - Evidence: live body contains favicon link + `padding: 14px 5%` (working-tree only; HEAD/commit has neither); same ETag `5cb12113271c8181d85be4a6fca70267` on prod domain and that deployment.
 - Uncommitted diff vs HEAD is cosmetic (favicon, styles, dotenv block) — behaviorally identical, audit of working tree stands.
@@ -80,7 +80,7 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 
 ## Decision list (status as of 2026-12-10)
 
-⚠️ **Deployment note:** git push to GitHub does **not** redeploy production here (no git integration — all deploys are CLI `vercel deploy`). The changes below marked implemented are committed and pushed to GitHub but go live only on the next `vercel deploy --prod`.
+✅ **Deployment note (corrected 2026-12-10):** pushes to `main` DO redeploy production — the dashboard shows a Ready production deployment per commit up to `c75add1` (headers). An earlier note here claimed otherwise based on the API's `gitEnabled: false` field; the deployment list disproved it. Headers + throttle are live. The original audit-era drift (production built from working tree, not commit `a2f096f`) is closed: repo = production.
 
 | # | Finding | Severity | Proposed action & status |
 |---|---|---|---|

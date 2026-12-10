@@ -38,18 +38,18 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 
 | Check | Result |
 |---|---|
-| #1 Deployment protection | ✅ CONFIRMED. Auth wall (302 SSO / 401 JSON) on: production domain all methods, `GET`/`POST /api/paraphrase`, and all 3 60-day-old deployment-specific URLs. No bypass secret needed for `vercel curl` (uses logged-in session) → consistent with no bypass-only config. `Set-Cookie` on SSO challenge correctly `Secure; HttpOnly; SameSite=Lax`. |
+| #1 Deployment protection | ✅ CONFIRMED. Auth wall (302 SSO / 401 JSON) on: production domain all methods, `GET`/`POST /api/paraphrase`, and all 3 60-day-old deployment-specific URLs. No bypass secret needed for `vercel curl` (uses logged-in session) → consistent with no bypass-only config. `Set-Cookie` on SSO challenge correctly `Secure; HttpOnly; SameSite=Lax`. **Update 2026-12-10 (post-audit):** owner review + API check found one Protection Bypass for Automation entry — created 2026-10-10 by the owner, scope `automation-bypass`, stored as a system env var. No consumer found anywhere (repo code, git history, `.env.local`, CI configs, project env vars preview/dev, crons, all deployments manual) → unused leftover. Owner removed it the same day after review. Shareable Links: none active (owner dashboard check). |
 | #2 Secret exposure | ✅ CLEAN. Tracked files = `.gitignore`, `api/paraphrase.js`, `index.html`, `package.json` only. No `AIza…` material in any commit, no env/`vercel.json` ever committed. `.env.local` exists on disk, properly gitignored. Key used only server-side; client page has no key. |
-| #4 Key governance | ✅ Per owner: no Shareable Links/bypass enabled; `GEMINI_API_KEY` is a manually pasted AI Studio key, not used in any other project; team has a single member. |
+| #4 Key governance | ✅ Owner dashboard check confirmed 2026-12-10: no active Shareable Links created. `GEMINI_API_KEY` is a manually pasted AI Studio key, not used in any other project; team has a single member. Residual item (automation bypass — see #1) found during follow-up and removed by owner same day. |
 | #5 Headers (partial) | ✅ HSTS present (`max-age=63072000; includeSubDomains; preload`), HTTPS enforced (`308` from http://), TLS 1.0 rejected, TLS 1.3 accepted. |
-| #5 headers (gaps) | ❌ NO `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors` on app responses. No `vercel.json` exists, so no custom headers configured. |
+| #5 headers (gaps) | ❌→✅ RESOLVED 2026-12-10. Gap found: NO `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, or `X-Frame-Options`/`frame-ancestors` on app responses. Fixed by adding `vercel.json` (headers only, applied to `/(.*)`: CSP `script-src 'self' 'unsafe-inline'` for the existing inline script, `style-src 'self' 'unsafe-inline'`, `connect-src 'self'`, `frame-ancestors 'none'`, `base-uri`/`form-action 'self'`; plus XCTO `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`). No `Access-Control-Allow-Origin` added, per the CORS guardrail below. Live only after next `vercel deploy` — see ⚠️ note in Decision list. |
 | #5 CORS (correct as-is) | API function sends no `Access-Control-Allow-Origin` → cross-origin JS cannot read responses. Frontend same-origin; JSON content-type forces preflight → CSRF-resistant. Do not break this. |
 | #6 Input robustness | ✅ All clean: malformed JSON → 400; empty body → 400 friendly; wrong content-type (text/plain) → 400; `text` as array → 400; whitespace-only → 400; invalid mode → 400 with zero Gemini calls burned; 100k chars → 413; 19,800 chars → accepted, ~1.2s; 20k-char limit works end-to-end. No stack traces or upstream error details in any response. OPTIONS → clean 405 + `Allow: POST`. |
 | #6 Error hygiene | ✅ Error messages generic; Gemini 429s would surface as plain 502s. |
 | #7 Model id | ✅ `gemini-3.8-flash` answers every call — valid live. |
 | #8 TLS & platform | ✅ Region `sin1` (Singapore). No `vercel.json` → function defaults (Vercel plan). Worst measured request 1.2s — far from any timeout. |
 | #9 Client-side | ✅ Result rendered via `textContent` (XSS-safe). No `innerHTML`, no third-party scripts/fonts, single inline script. No CSP means one future vulnerable additon executes freely — see decision #1. |
-| #3 Abuse — context | Auth wall is the de facto rate limiter and it held on every unauthenticated probe. Residual risk: a leaked authenticated session, another team member, or protection later disabled. |
+| #3 Abuse — context | Auth wall is the de facto rate limiter and it held on every unauthenticated probe. Residual risk: a leaked authenticated session, another team member, or protection later disabled. **Mitigated 2026-12-10:** in-memory per-IP fixed-window throttle (10/min + 40/hour, 429 + `Retry-After`, checked before the Gemini call) added to `api/paraphrase.js` (commit `d87c139`); approximate on serverless by design (per-isolate, cold-start reset). Live only after next `vercel deploy`. |
 
 ### #3 Abuse characterization — findings
 
@@ -74,19 +74,21 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 ### Dashboard-only items still open
 
 1. **2FA/passkey on the Vercel account** — if not enabled, this is the single most valuable remaining action. (Owner to check.)
-2. Confirm Shareable Links / Protection Bypass toggles in Project Settings → Deployment Protection (owner says both off; was not verified via screenshot).
+2. ~~Confirm Shareable Links / Protection Bypass toggles in Project Settings → Deployment Protection~~ — **RESOLVED 2026-12-10**: owner confirmed no active Shareable Links; Protection Bypass for Automation had one entry (created 2026-10-10 by the owner, unused — verified no consumer in repo, git history, local/remote env vars, CI configs, crons, or deployments); owner removed it after review. SSO wall unaffected.
 
 ---
 
-## Decision list (approved actions TBD — nothing implemented)
+## Decision list (status as of 2026-12-10)
 
-| # | Finding | Severity | Proposed action |
+⚠️ **Deployment note:** git push to GitHub does **not** redeploy production here (no git integration — all deploys are CLI `vercel deploy`). The changes below marked implemented are committed and pushed to GitHub but go live only on the next `vercel deploy --prod`.
+
+| # | Finding | Severity | Proposed action & status |
 |---|---|---|---|
-| 1 | No CSP / XCTO / Referrer-Policy / frame-ancestors | Medium | Add response headers via `vercel.json` (few lines, zero code change; must not add `Access-Control-Allow-Origin` to `/api`) |
-| 2 + 3 | Untracked lockfile + working-tree drift | Medium | Commit lockfile (regenerate first to pick up patched `ws`) and commit working tree; optionally redeploy from git so repo = production |
-| 4 | No throttle behind auth wall | Low | Optional small per-IP/per-session rate limit in `api/paraphrase.js` — or accept as-is (solo user) |
-| 5 | Manual AI Studio key, server-only, unshared | Low | Nothing required; regenerate only if it ever leaks |
-| 6 | 2FA unknown | ? | Owner: check Vercel account settings |
+| 1 | No CSP / XCTO / Referrer-Policy / frame-ancestors | Medium | ✅ **IMPLEMENTED 2026-12-10** (owner approved): `vercel.json` added — headers only, applied to `/(.*)`, no `Access-Control-Allow-Origin` on `/api`. |
+| 2 + 3 | Untracked lockfile + working-tree drift | Medium | ✅ **DONE 2026-12-10**: lockfile + working tree committed (`0bbd0f2`, rebased `384cd9b`, pushed); repo = production state. Redeploy from CLI to make it the live build. |
+| 4 | No throttle behind auth wall | Low | ✅ **IMPLEMENTED 2026-12-10** (owner chose): per-IP in-memory rate limit in `api/paraphrase.js` (10/min + 40/hour, commit `d87c139`). |
+| 5 | Manual AI Studio key, server-only, unshared | Low | Nothing required; regenerate if it ever leaks. (Related: unused automation bypass removed by owner 2026-12-10.) |
+| 6 | 2FA unknown | ? | **Still open** — owner: check Vercel account settings. |
 
 ---
 

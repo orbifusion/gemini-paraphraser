@@ -74,7 +74,7 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 
 ### Dashboard-only items still open
 
-1. **2FA/passkey on the Vercel account** — if not enabled, this is the single most valuable remaining action. (Owner to check.)
+1. ~~2FA/passkey on the Vercel account~~ — **RESOLVED 2026-12-11**: owner enrolled Authenticator App (TOTP); dashboard shows 2FA **Active**, TOTP **Enrolled** (per Vercel's own verification checklist). Sign-in first factor remains "Continue with GitHub", itself protected by GitHub-side authenticator 2FA. Meets Vercel's mandatory-TOTP deadline (2027-01-20) early. Recovery codes **confirmed saved 2026-12-11** on a device separate from the authenticator device; passkey optional.
 2. ~~Confirm Shareable Links / Protection Bypass toggles in Project Settings → Deployment Protection~~ — **RESOLVED 2026-12-10**: owner confirmed no active Shareable Links; Protection Bypass for Automation had one entry (created 2026-10-10 by the owner, unused — verified no consumer in repo, git history, local/remote env vars, CI configs, crons, or deployments); owner removed it after review. SSO wall unaffected.
 
 ---
@@ -89,14 +89,14 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 | 2 + 3 | Untracked lockfile + working-tree drift | Medium | ✅ **DONE 2026-12-10**: lockfile + working tree committed (`0bbd0f2`, rebased `384cd9b`, pushed); repo = production state. Redeploy from CLI to make it the live build. |
 | 4 | No throttle behind auth wall | Low | ✅ **IMPLEMENTED 2026-12-10** (owner chose): per-IP in-memory rate limit in `api/paraphrase.js` (10/min + 40/hour, commit `d87c139`). |
 | 5 | Manual AI Studio key, server-only, unshared | Low | Nothing required; regenerate if it ever leaks. (Related: unused automation bypass removed by owner 2026-12-10.) |
-| 6 | 2FA unknown | ? | **Still open** — owner: check Vercel account settings. |
+| 6 | 2FA unknown | ? | ✅ **RESOLVED 2026-12-11**: TOTP enrolled, 2FA Active on Vercel (owner screenshot); first factor = GitHub login behind GitHub 2FA. Recovery codes confirmed saved on a separate device. |
 | 7 | `ws@8.22.0` HIGH advisory (unreachable) | High advisory / Low impact | ✅ **PATCHED 2026-12-10**: `npm audit fix` → `ws@8.23.2`, 0 vulnerabilities (`f3c2cde`, deployed). |
 
 ---
 
 ## How to continue next session
 
-- Residual audit work: P2 #9 mostly done; P2 #10 partially (2FA + git integration owner-side); P3 #11–13 informational / optional prompt-injection live tests.
+- Residual audit work: P2 #9 mostly done; P2 #10's 2FA portion **closed 2026-12-11** (TOTP enrolled); remaining is git-integration notes owner-side; P3 #11–13 informational / optional prompt-injection live tests.
 - Test tooling (Windows + Git Bash quirks):
   - `export MSYS_NO_PATHCONV=1` before any `vercel curl` or paths get mangled to `C:/Program Files/Git/...`.
   - `vercel curl <path> --deployment <url> --yes` forwards unknown args straight to `curl`; CLI v68.9.0.

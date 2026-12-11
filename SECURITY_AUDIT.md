@@ -96,7 +96,7 @@ Rules of engagement: two-track testing (unauthenticated first, then authenticate
 
 ## How to continue next session
 
-- Residual audit work: P2 #9 mostly done; P2 #10's 2FA portion **closed 2026-12-11** (TOTP enrolled); remaining is git-integration notes owner-side; P3 #11–13 informational / optional prompt-injection live tests.
+- Residual audit work: P2 #9 mostly done; P2 #10 CLOSED 2026-12-11 — 2FA portion resolved (TOTP enrolled) and git-integration confirmed from owner's dashboard screenshot: repo `orbifusion/gemini-paraphraser` connected Oct 10, push-to-main auto-deploys production (consistent with prior confirmation); GitHub event toggles (PR comments on, commit comments off, `deployment_status`/`repository_dispatch` on) informational only; "Require Verified Commits" = Inherit from Team (Disabled) — optional hardening, NOTE: current local commits (incl. `d370eb7`) are unverified, so enabling it without first setting up commit signing would halt auto-deploys at the next push; for a sole-owner 2FA-protected repo, acceptable to leave disabled. Remaining: P3 #11–13 informational / optional prompt-injection live tests.
 - Test tooling (Windows + Git Bash quirks):
   - `export MSYS_NO_PATHCONV=1` before any `vercel curl` or paths get mangled to `C:/Program Files/Git/...`.
   - `vercel curl <path> --deployment <url> --yes` forwards unknown args straight to `curl`; CLI v68.9.0.
